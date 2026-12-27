@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { LAB_SUITE, buildLabUrl, mapCtrlFilterFc, parseCtrlHandoff } from '../src/suite.js';
 import { SensorLpf, bodeOpenLoop, makeClosedLoop, simulateLoop, stepMetrics } from '../src/ctrl.js';
 
-test('LAB_SUITE 含 7 站且 ctrl 端口为 4189', () => {
-  assert.equal(LAB_SUITE.length, 7);
+test('LAB_SUITE 含 9 站且 ctrl 端口为 4189', () => {
+  assert.equal(LAB_SUITE.length, 9);
   assert.equal(LAB_SUITE.find((item) => item.id === 'ruochu-ctrl').port, 4189);
 });
 
