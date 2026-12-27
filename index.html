@@ -23,6 +23,7 @@
       <button id="btn-pulse" class="btn" type="button">脉冲扰动</button>
       <button id="btn-tune" class="btn" type="button">推荐整定</button>
       <button id="btn-zn" class="btn" type="button">Ziegler-Nichols</button>
+      <button id="btn-to-dsp" class="btn" type="button">去 DSP 分析滤波相移 ↗</button>
     </div>
   </header>
 
@@ -84,6 +85,18 @@
           <button id="btn-dmeas" class="chip active" type="button">微分先行</button>
           <button id="btn-lpf" class="chip active" type="button">不完全微分</button>
         </div>
+      </div>
+
+      <div class="stack">
+        <div class="sec-title">反馈低通滤波 (Sensor LPF)</div>
+        <div class="chip-row">
+          <button id="btn-sensor-lpf" class="chip" type="button">反馈低通滤波</button>
+        </div>
+        <label class="field">
+          <span>截止频率 f<sub>c</sub> <strong id="val-lpf">8.0 Hz</strong></span>
+          <input id="sl-lpf" type="range" min="0.5" max="25" step="0.1" value="8" />
+        </label>
+        <p class="hint">默认关闭。开启后测量值先经过低通，截止越低相位滞后越大，超调也更容易变大。</p>
       </div>
 
       <div class="stack">

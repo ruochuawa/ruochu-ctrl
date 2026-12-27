@@ -1,5 +1,6 @@
 import {
   DiscretePID,
+  SensorLpf,
   bodeOpenLoop,
   setpointAt,
   stepMetrics,
@@ -7,6 +8,13 @@ import {
 } from './ctrl.js';
 import { createPlant } from './plants.js';
 import { drawBode, drawScope, drawStage, hitPendulum } from './renderer.js';
+import {
+  FROM_LABELS,
+  buildLabUrl,
+  mountSuiteSwitcher,
+  parseCtrlHandoff,
+  showHandoffBanner,
+} from './suite.js';
 
 const DT = 0.004;
 const HIST = 900;
@@ -28,6 +36,7 @@ const state = {
   hist: emptyHist(),
   metricHist: emptyHist(),
   bode: null,
+  lpf: new SensorLpf({ enabled: false, fc: 8, stages: 2 }),
 };
 
 function emptyHist() {
@@ -147,6 +156,7 @@ function resetSim(keepPid = true) {
   state.plant.reset(theta0);
   if (state.plantId === 'pendulum') state.plant.theta = 0.12;
   state.pid.reset();
+  state.lpf.reset();
   state.pid.polarity = state.plant.polarity;
   state.t = 0;
   state.y = state.plant.getOutput();
@@ -195,10 +205,16 @@ function pushHist(r, y, cmd) {
 
 function refreshBode() {
   try {
-    state.bode = bodeOpenLoop(state.plant, state.pid, { wMin: 0.05, wMax: 60, n: 220 });
+    state.bode = bodeOpenLoop(state.plant, state.pid, {
+      wMin: 0.05,
+      wMax: 60,
+      n: 220,
+      sensorLpf: state.lpf,
+    });
     const gm = Number.isFinite(state.bode.gm) ? `${state.bode.gm.toFixed(2)} dB` : '∞';
     const pm = Number.isFinite(state.bode.pm) ? `${state.bode.pm.toFixed(1)}°` : '∞';
-    $('bode-meta').textContent = `GM ${gm} · PM ${pm}`;
+    const lpfNote = state.lpf.enabled ? ` · LPF ${state.lpf.fc.toFixed(1)} Hz` : '';
+    $('bode-meta').textContent = `GM ${gm} · PM ${pm}${lpfNote}`;
   } catch {
     state.bode = null;
     $('bode-meta').textContent = '当前对象暂不能绘制开环 Bode 图';
@@ -242,7 +258,8 @@ function stepSim(dt) {
   const r = typeof state.plant.trackSetpoint === 'function'
     ? state.plant.trackSetpoint()
     : setpointAt(state.spMode, state.t, { amp: state.amp });
-  const cmd = state.pid.step(r, state.y, dt);
+  const yFb = state.lpf.step(state.y, dt);
+  const cmd = state.pid.step(r, yFb, dt);
   let force = cmd.u;
   if (typeof state.plant.holdForce === 'function') force += state.plant.holdForce();
   if (state.plantId === 'motor' && state.t > 4.5) state.plant.setLoad(state.plant.loadStep);
@@ -339,6 +356,26 @@ function bindUi() {
       btn.classList.toggle('active', state.channels[ch]);
     });
   });
+  $('btn-sensor-lpf').addEventListener('click', () => {
+    state.lpf.configure({ enabled: !state.lpf.enabled });
+    $('btn-sensor-lpf').classList.toggle('active', state.lpf.enabled);
+    resetSim(true);
+    refreshBode();
+  });
+  $('sl-lpf').addEventListener('input', () => {
+    state.lpf.configure({ fc: Number($('sl-lpf').value) });
+    $('val-lpf').textContent = `${state.lpf.fc.toFixed(1)} Hz`;
+    state.lpf.reset();
+    refreshBode();
+  });
+  $('btn-to-dsp').addEventListener('click', () => {
+    window.location.href = buildLabUrl('ruochu-dsp', {
+      from: 'ctrl',
+      fc: Number(state.lpf.fc.toFixed(1)),
+      type: 'lowpass',
+      label: state.lpf.enabled ? `反馈低通 fc=${state.lpf.fc.toFixed(1)} Hz` : '控制环反馈通道',
+    });
+  });
   $('stage').addEventListener('pointerdown', (ev) => {
     const hit = hitPendulum($('stage'), state.plant, ev.clientX, ev.clientY);
     if (!hit) return;
@@ -347,8 +384,26 @@ function bindUi() {
   });
 }
 
+function applyHandoff() {
+  const handoff = parseCtrlHandoff(window.location.search);
+  if (!handoff) return;
+  state.lpf.configure({ enabled: true, fc: handoff.filterFc, stages: Math.max(1, Math.min(3, Math.round(handoff.filterOrder / 16) || 2)) });
+  $('btn-sensor-lpf').classList.add('active');
+  $('sl-lpf').value = String(handoff.filterFc);
+  $('val-lpf').textContent = `${handoff.filterFc.toFixed(1)} Hz`;
+  state.spMode = 'step';
+  $('sp-btns').querySelectorAll('.chip').forEach((b) => b.classList.toggle('active', b.dataset.sp === 'step'));
+  const src = FROM_LABELS.dsp;
+  const mappedNote = handoff.mapped
+    ? `原 filterFc = ${Number(handoff.originalFc).toFixed(1)} Hz，已折算为 ${handoff.filterFc.toFixed(1)} Hz`
+    : `filterFc = ${handoff.filterFc.toFixed(1)} Hz`;
+  showHandoffBanner(`🔗 已从 ${src} 导入：${handoff.label || handoff.filterType} ${mappedNote}`);
+}
+
 function boot() {
   bindUi();
+  mountSuiteSwitcher(document.querySelector('.top-actions'), 'ruochu-ctrl');
+  applyHandoff();
   switchPlant('msd');
   requestAnimationFrame(frame);
 }

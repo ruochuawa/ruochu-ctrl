@@ -6,6 +6,59 @@ export function clamp(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
 }
 
+export class SensorLpf {
+  constructor(opts = {}) {
+    this.enabled = Boolean(opts.enabled);
+    this.fc = opts.fc ?? 8;
+    this.stages = opts.stages ?? 2;
+    this.reset();
+  }
+
+  configure(opts = {}) {
+    if (opts.enabled != null) this.enabled = Boolean(opts.enabled);
+    if (opts.fc != null) this.fc = Math.max(0.2, opts.fc);
+    if (opts.stages != null) this.stages = opts.stages;
+  }
+
+  reset() {
+    this.z = Array.from({ length: this.stages }, () => 0);
+    this.primed = false;
+  }
+
+  step(y, dt) {
+    if (!this.enabled) return y;
+    if (!this.primed) {
+      this.z = this.z.map(() => y);
+      this.primed = true;
+      return y;
+    }
+    const rc = 1 / (2 * Math.PI * Math.max(this.fc, 0.2));
+    const alpha = dt / (rc + dt);
+    let v = y;
+    for (let i = 0; i < this.z.length; i++) {
+      this.z[i] += alpha * (v - this.z[i]);
+      v = this.z[i];
+    }
+    return v;
+  }
+
+  freqResp(omega) {
+    if (!this.enabled) return { re: 1, im: 0 };
+    const wc = 2 * Math.PI * Math.max(this.fc, 0.2);
+    let re = 1;
+    let im = 0;
+    for (let i = 0; i < this.stages; i++) {
+      const den = wc * wc + omega * omega;
+      const hRe = (wc * wc) / den;
+      const hIm = (-wc * omega) / den;
+      const nRe = re * hRe - im * hIm;
+      im = re * hIm + im * hRe;
+      re = nRe;
+    }
+    return { re, im };
+  }
+}
+
 export class DiscretePID {
   constructor(opts = {}) {
     this.kp = opts.kp ?? 1;
@@ -146,6 +199,7 @@ export function simulateLoop(opts) {
   plant.reset(opts.theta0);
   pid.reset();
   pid.polarity = plant.polarity ?? 1;
+  if (opts.sensorLpf) opts.sensorLpf.reset();
 
   let yNow = plant.getOutput();
   let rNow = typeof plant.trackSetpoint === 'function' ? plant.trackSetpoint() : setpointAt(mode, 0, sp);
@@ -162,7 +216,8 @@ export function simulateLoop(opts) {
     if (loadAt != null && tk >= loadAt && typeof plant.setLoad === 'function') {
       plant.setLoad(opts.load ?? plant.loadStep ?? 0.04);
     }
-    const cmd = pid.step(rNow, yNow, dt);
+    const yMeas = opts.sensorLpf ? opts.sensorLpf.step(yNow, dt) : yNow;
+    const cmd = pid.step(rNow, yMeas, dt);
     let force = cmd.u;
     if (typeof plant.holdForce === 'function') force += plant.holdForce();
     yNow = plant.step(force, dt);
@@ -261,8 +316,11 @@ export function bodeOpenLoop(plant, pid, opt = {}) {
     const w = 10 ** (logMin + ((logMax - logMin) * i) / (n - 1));
     const g = plant.freqResp(w);
     const c = pid.freqResp(w);
-    const loopRe = (c.re * g.re - c.im * g.im) * (plant.polarity ?? 1);
-    const loopIm = (c.re * g.im + c.im * g.re) * (plant.polarity ?? 1);
+    const h = opt.sensorLpf ? opt.sensorLpf.freqResp(w) : { re: 1, im: 0 };
+    const ghRe = g.re * h.re - g.im * h.im;
+    const ghIm = g.re * h.im + g.im * h.re;
+    const loopRe = (c.re * ghRe - c.im * ghIm) * (plant.polarity ?? 1);
+    const loopIm = (c.re * ghIm + c.im * ghRe) * (plant.polarity ?? 1);
     const mp = magPhase({ re: loopRe, im: loopIm });
     const phase = i === 0 ? mp.phase : unwrapPhase(prevPhase, mp.phase);
     prevPhase = phase;
@@ -300,9 +358,7 @@ export function stabilityMargins(bode) {
     const m1 = magDb[i];
     if (m0 * m1 <= 0 && m0 !== m1) {
       const a = (0 - m0) / (m1 - m0);
-      let phase = phaseDeg[i - 1] + a * (phaseDeg[i] - phaseDeg[i - 1]);
-      while (phase > 180) phase -= 360;
-      while (phase <= -180) phase += 360;
+      const phase = phaseDeg[i - 1] + a * (phaseDeg[i] - phaseDeg[i - 1]);
       const w = omega[i - 1] + a * (omega[i] - omega[i - 1]);
       const cand = 180 + phase;
       if (Math.abs(cand) < Math.abs(pm) || !Number.isFinite(pm)) {
