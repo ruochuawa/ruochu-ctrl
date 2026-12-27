@@ -71,6 +71,7 @@ export const FROM_LABELS = {
   lab: '通信与信号交互实验室',
   ctrl: 'PID 与控制系统实时沙盒',
   dsp: '数字信号处理与滤波器实验室',
+  power: '电力电子与开关电源沙盒',
 };
 
 export function findLab(repoId) {
@@ -155,10 +156,10 @@ export function parseDspHandoff(search, fs = 1000) {
 
 export function parseCtrlHandoff(search) {
   const q = parseSearch(search);
-  if (q.from !== 'dsp') return null;
+  if (!['dsp', 'power'].includes(q.from)) return null;
   const mapped = mapCtrlFilterFc(q.filterFc ?? q.fc ?? 4);
   return {
-    from: 'dsp',
+    from: q.from,
     filterFc: mapped.fc,
     originalFc: mapped.original,
     mapped: mapped.mapped,
