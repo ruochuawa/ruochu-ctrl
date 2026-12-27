@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="若初 PID 与控制系统实时沙盒：在浏览器里实时调节 PID、观察饱和与纯滞后，并对照时域指标和开环 Bode 图。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23081220'/%3E%3Cpath d='M12 40c8-18 14-18 20 0s12 18 20 0' fill='none' stroke='%2338bdf8' stroke-width='4' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='22' r='4' fill='%23fbbf24'/%3E%3C/svg%3E" />
+  <title>若初 PID 与控制系统实时沙盒 · Ruochu Ctrl</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">C</div>
+      <div>
+        <h1>若初 PID 与控制系统实时沙盒</h1>
+        <p>RK4 被控对象 · 离散 PID · 时域指标与开环 Bode</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="btn-toggle" class="btn btn-primary" type="button">暂停</button>
+      <button id="btn-reset" class="btn" type="button">复位</button>
+      <button id="btn-pulse" class="btn" type="button">脉冲扰动</button>
+      <button id="btn-tune" class="btn" type="button">推荐整定</button>
+      <button id="btn-zn" class="btn" type="button">Ziegler-Nichols</button>
+    </div>
+  </header>
+
+  <section class="metrics">
+    <div class="metric"><span>上升时间 t<sub>r</sub></span><b id="m-tr">—</b></div>
+    <div class="metric"><span>超调量 σ%</span><b id="m-os">—</b></div>
+    <div class="metric"><span>调节时间 t<sub>s</sub></span><b id="m-ts">—</b></div>
+    <div class="metric"><span>稳态误差 e<sub>ss</sub></span><b id="m-ess">—</b></div>
+  </section>
+
+  <main class="layout">
+    <aside class="card stack">
+      <div>
+        <div class="sec-title">被控对象</div>
+        <div class="chip-grid" id="plant-btns">
+          <button class="chip active" data-plant="msd" type="button">质量-弹簧-阻尼</button>
+          <button class="chip" data-plant="furnace" type="button">滞后温控炉</button>
+          <button class="chip" data-plant="motor" type="button">直流电机</button>
+          <button class="chip" data-plant="pendulum" type="button">小车倒立摆</button>
+        </div>
+      </div>
+
+      <div class="stack" id="plant-params"></div>
+
+      <div class="stack">
+        <div class="sec-title">设定值跟踪</div>
+        <div class="chip-row" id="sp-btns">
+          <button class="chip active" data-sp="step" type="button">阶跃</button>
+          <button class="chip" data-sp="square" type="button">方波</button>
+          <button class="chip" data-sp="sine" type="button">正弦</button>
+        </div>
+        <label class="field">
+          <span>幅值 / 目标 <strong id="val-amp">1.00</strong></span>
+          <input id="sl-amp" type="range" min="0" max="2.5" step="0.05" value="1" />
+        </label>
+      </div>
+
+      <div class="stack">
+        <div class="sec-title">离散 PID</div>
+        <label class="field">
+          <span>比例 K<sub>p</sub> <strong id="val-kp">18.00</strong></span>
+          <input id="sl-kp" type="range" min="0" max="60" step="0.1" value="18" />
+        </label>
+        <label class="field">
+          <span>积分 K<sub>i</sub> <strong id="val-ki">10.00</strong></span>
+          <input id="sl-ki" type="range" min="0" max="40" step="0.05" value="10" />
+        </label>
+        <label class="field">
+          <span>微分 K<sub>d</sub> <strong id="val-kd">4.20</strong></span>
+          <input id="sl-kd" type="range" min="0" max="20" step="0.05" value="4.2" />
+        </label>
+        <label class="field">
+          <span>输出上限 u<sub>max</sub> <strong id="val-umax">20.0</strong></span>
+          <input id="sl-umax" type="range" min="0.4" max="30" step="0.1" value="20" />
+        </label>
+        <div class="chip-row">
+          <button id="btn-aw" class="chip active" type="button">抗饱和钳位</button>
+          <button id="btn-bc" class="chip" type="button">抗饱和回算</button>
+          <button id="btn-dmeas" class="chip active" type="button">微分先行</button>
+          <button id="btn-lpf" class="chip active" type="button">不完全微分</button>
+        </div>
+      </div>
+
+      <div class="stack">
+        <div class="sec-title">示波器通道</div>
+        <div class="chip-row">
+          <button class="chip active" data-ch="p" type="button">P 分量</button>
+          <button class="chip" data-ch="i" type="button">I 分量</button>
+          <button class="chip" data-ch="d" type="button">D 分量</button>
+        </div>
+        <p class="hint" id="hint-text">拖动滑杆即可改对象参数与 PID。倒立摆画布上点击摆杆可施加瞬时推力。</p>
+      </div>
+    </aside>
+
+    <section class="stage-wrap">
+      <div class="scene-banner">
+        <strong id="scene-title">二阶质量-弹簧-阻尼</strong>
+        <span id="scene-live">y = 0.000 · u = 0.000 · t = 0.00 s</span>
+      </div>
+      <div class="canvas-box">
+        <canvas id="stage" width="960" height="320"></canvas>
+      </div>
+      <div class="legend">
+        <span><i class="dot dot-r"></i>设定值 r(t)</span>
+        <span><i class="dot dot-y"></i>输出 y(t)</span>
+        <span><i class="dot dot-u"></i>控制量 u(t)</span>
+        <span><i class="dot dot-m"></i>裕度标注</span>
+      </div>
+      <div class="sub-panels">
+        <div class="sub-card">
+          <div class="sec-title">实时多通道示波器</div>
+          <canvas id="scope" width="640" height="260"></canvas>
+        </div>
+        <div class="sub-card">
+          <div class="sec-title">开环 Bode 图 · GM / PM</div>
+          <canvas id="bode" width="520" height="260"></canvas>
+          <p class="hint bode-meta" id="bode-meta">GM — · PM —</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
